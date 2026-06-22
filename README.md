@@ -1,22 +1,22 @@
 # Claude Commit Message Generator
 
-Extensión para VS Code que genera mensajes de commit automáticamente usando Claude, siguiendo la especificación [Conventional Commits](https://www.conventionalcommits.org/).
+A VS Code extension that automatically generates commit messages using Claude, following the [Conventional Commits](https://www.conventionalcommits.org/) specification.
 
-## Uso
+## Usage
 
-1. Añade los archivos modificados al staging con `git add`
-2. Abre el panel de Source Control en VS Code
-3. Haz clic en el botón **✨ Generate Commit Message** en la barra del panel
-4. El mensaje se insertará automáticamente en el campo de texto
+1. Stage your changes with `git add`
+2. Open the Source Control panel in VS Code
+3. Click the **✨ Generate Commit Message** button in the panel's title bar
+4. The message is inserted automatically into the commit input box
 
-## Requisitos
+## Requirements
 
-- Git instalado y configurado en el repositorio
-- **Claude Code** instalado: extensión VS Code (`Anthropic.claude-code`) o CLI disponible en el PATH
+- Git installed and configured in the repository
+- **Claude Code** installed: the VS Code extension (`Anthropic.claude-code`) or the CLI available on the PATH
 
-## Instalación desde código fuente
+## Building from source
 
-> Este proyecto usa **pnpm** como gestor de paquetes (lockfile: `pnpm-lock.yaml`). Instálalo con `npm i -g pnpm` si no lo tienes.
+> This project uses **pnpm** as its package manager (lockfile: `pnpm-lock.yaml`). Install it with `npm i -g pnpm` if you don't have it.
 
 ```bash
 pnpm install
@@ -24,52 +24,52 @@ pnpm run compile
 pnpm run package
 ```
 
-Para ejecutar los tests:
+Run the tests:
 
 ```bash
 pnpm test
 ```
 
-Instalar el `.vsix` generado desde VS Code:
+Install the generated `.vsix` from VS Code:
 `Extensions > ··· > Install from VSIX`
 
-## Cómo funciona
+## How it works
 
-1. Ejecuta `git diff --staged` para obtener los cambios en staging
-2. Filtra del diff el contenido sensible (ver más abajo)
-3. Envía el diff a Claude con un prompt optimizado para Conventional Commits
-4. Inserta el mensaje generado en el campo de commit de Source Control
+1. Runs `git diff --staged` to get the staged changes
+2. Filters sensitive content out of the diff (see below)
+3. Sends the diff to Claude with a prompt tuned for Conventional Commits
+4. Inserts the generated message into the Source Control commit box
 
-La extensión intenta conectarse primero a la API de la extensión Claude Code. Si no está disponible, usa el CLI de `claude` como fallback.
+The extension first tries to connect to the Claude Code extension API. If it isn't available, it falls back to the `claude` CLI.
 
-## Configuración
+## Configuration
 
-| Ajuste | Por defecto | Descripción |
+| Setting | Default | Description |
 | --- | --- | --- |
-| `claudeCommit.claudePath` | `claude` | Ruta al ejecutable de Claude CLI. Por defecto se resuelve vía `PATH`; admite una ruta absoluta. |
-| `claudeCommit.secretFilters.enabled` | `true` | Redacta el contenido sensible del diff antes de enviarlo a Claude. |
-| `claudeCommit.secretFilters.patterns` | _(ver ajustes)_ | Expresiones regulares (sin distinción de mayúsculas) que identifican contenido sensible. Cada línea del diff que coincida se sustituye por `[REDACTED]`. |
-| `claudeCommit.secretFilters.filePatterns` | _(ver ajustes)_ | Expresiones regulares sobre rutas de archivo. Los archivos cuyo path coincida se omiten por completo del diff. |
+| `claudeCommit.claudePath` | `claude` | Path to the Claude CLI executable. Resolved via `PATH` by default; an absolute path is also accepted. |
+| `claudeCommit.secretFilters.enabled` | `true` | Redacts sensitive content from the diff before sending it to Claude. |
+| `claudeCommit.secretFilters.patterns` | _(see settings)_ | Case-insensitive regular expressions that identify sensitive content. Each matching diff line is replaced with `[REDACTED]`. |
+| `claudeCommit.secretFilters.filePatterns` | _(see settings)_ | Regular expressions matched against file paths. Files whose path matches are omitted from the diff entirely. |
 
-## Privacidad y tratamiento de datos
+## Privacy and data handling
 
-> ⚠️ El diff de los cambios en *staging* se envía a Claude (vía la extensión Claude Code o el CLI `claude`) para generar el mensaje.
+> ⚠️ The diff of your *staged* changes is sent to Claude (via the Claude Code extension or the `claude` CLI) to generate the message.
 
-Para reducir el riesgo de fuga de secretos, antes del envío la extensión:
+To reduce the risk of leaking secrets, before sending the diff the extension:
 
-- **Redacta** las líneas que coincidan con `claudeCommit.secretFilters.patterns` (claves de API, contraseñas, tokens, bloques de clave privada, JWT, etc.).
-- **Omite** por completo los archivos que coincidan con `claudeCommit.secretFilters.filePatterns` (`.env`, `*.pem`, `id_rsa`, `credentials`…).
-- **Omite los archivos binarios**, que no aportan texto útil y solo consumen contexto.
-- Trata el diff como **datos delimitados** dentro del prompt, indicando al modelo que ignore cualquier instrucción incrustada en el contenido (mitigación de *prompt injection*).
+- **Redacts** lines matching `claudeCommit.secretFilters.patterns` (API keys, passwords, tokens, private-key blocks, JWTs, etc.).
+- **Omits** entirely any file matching `claudeCommit.secretFilters.filePatterns` (`.env`, `*.pem`, `id_rsa`, `credentials`…).
+- **Omits binary files**, which carry no useful text and only burn context.
+- Treats the diff as **delimited data** inside the prompt, instructing the model to ignore any instructions embedded in the content (prompt-injection mitigation).
 
-Si se redacta algo, la extensión lo avisa. Puedes ajustar o ampliar los patrones, o desactivar el filtrado con `claudeCommit.secretFilters.enabled = false`.
+If anything is redacted, the extension notifies you. You can tune or extend the patterns, or disable filtering with `claudeCommit.secretFilters.enabled = false`.
 
-### Afinado de patrones y precisión
+### Pattern tuning and precision
 
-Para no degradar la calidad del mensaje por **sobre-redacción**, los patrones genéricos por defecto (`password`, `secret`, `token`, `api_key`…) solo coinciden en **contexto de asignación** (`clave: valor` / `clave=valor`). Así se redacta `apiKey: "…"` pero no la prosa, los comentarios ni los refactors que solo *mencionan* la palabra. Los secretos de alta señal (claves AWS `AKIA…`, bloques `-----BEGIN … PRIVATE KEY-----`, *bearer tokens* y JWT) se detectan sin contexto.
+To avoid degrading message quality through **over-redaction**, the generic default patterns (`password`, `secret`, `token`, `api_key`…) only match in an **assignment context** (`key: value` / `key=value`). This redacts `apiKey: "…"` but not prose, comments, or refactors that merely *mention* the word. High-signal secrets (AWS keys `AKIA…`, `-----BEGIN … PRIVATE KEY-----` blocks, bearer tokens, and JWTs) are detected without context.
 
-Si necesitas más cobertura, añade tus propios patrones en los ajustes. Cada patrón se **valida antes de aplicarse**: las expresiones inválidas o con riesgo de *backtracking* catastrófico (ReDoS) se **descartan** y se reportan con detalle en el panel **Output → "Claude Commit Generator"** (también se muestra un aviso). Además, la longitud de cada línea evaluada está acotada como defensa adicional.
+If you need broader coverage, add your own patterns in the settings. Each pattern is **validated before being applied**: invalid expressions, or ones prone to catastrophic backtracking (ReDoS), are **discarded** and reported in detail in the **Output → "Claude Commit Generator"** panel (a warning is also shown). In addition, the length of each evaluated line is capped as an extra safeguard.
 
-### Cancelación
+### Cancellation
 
-La generación muestra un indicador de progreso **cancelable**: si Claude tarda, puedes pulsar el botón de cancelar y la operación se detiene (matando el proceso del CLI si está en curso) sin insertar ningún mensaje.
+Generation shows a **cancellable** progress indicator: if Claude is slow, you can press cancel and the operation stops (killing the in-flight CLI process if any) without inserting a message.
