@@ -34,6 +34,63 @@
           "group": "navigation"
         }
       ]
+    },
+    "configuration": {
+      "title": "Claude Commit Message Generator",
+      "properties": {
+        "claudeCommit.claudePath": {
+          "type": "string",
+          "default": "claude",
+          "markdownDescription": "Ruta al ejecutable de Claude CLI. Por defecto `claude`, que se resuelve a través del `PATH`. Puedes indicar una ruta absoluta (por ejemplo `/usr/local/bin/claude`) si el binario no está en el `PATH` o quieres fijar uno concreto.",
+          "scope": "machine-overridable"
+        },
+        "claudeCommit.secretFilters.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Redacta del diff el contenido que coincida con patrones sensibles antes de enviarlo a Claude. Desactívalo solo si confías plenamente en el destino de los datos."
+        },
+        "claudeCommit.secretFilters.patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "api[_-]?key",
+            "secret",
+            "password",
+            "passwd",
+            "access[_-]?token",
+            "auth[_-]?token",
+            "client[_-]?secret",
+            "private[_-]?key",
+            "bearer\\s+[A-Za-z0-9._-]+",
+            "AKIA[0-9A-Z]{16}",
+            "-----BEGIN [A-Z ]*PRIVATE KEY-----"
+          ],
+          "markdownDescription": "Expresiones regulares (sin distinción de mayúsculas) que identifican contenido sensible. Cada línea añadida, eliminada o de contexto del diff que coincida se sustituye por un marcador `[REDACTED]` antes del envío."
+        },
+        "claudeCommit.secretFilters.filePatterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "\\.env($|\\.)",
+            "\\.pem$",
+            "\\.key$",
+            "\\.p12$",
+            "\\.pfx$",
+            "\\.keystore$",
+            "id_rsa",
+            "id_dsa",
+            "id_ecdsa",
+            "id_ed25519",
+            "\\.pgpass",
+            "credentials"
+          ],
+          "markdownDescription": "Expresiones regulares (sin distinción de mayúsculas) sobre la ruta de los archivos. Los archivos cuyo path coincida se omiten por completo del diff (solo se conserva una cabecera indicando la omisión)."
+        }
+      }
     }
   },
   "scripts": {
