@@ -16,10 +16,18 @@ Extensión para VS Code que genera mensajes de commit automáticamente usando Cl
 
 ## Instalación desde código fuente
 
+> Este proyecto usa **pnpm** como gestor de paquetes (lockfile: `pnpm-lock.yaml`). Instálalo con `npm i -g pnpm` si no lo tienes.
+
 ```bash
-npm install
-npm run compile
-npm run package
+pnpm install
+pnpm run compile
+pnpm run package
+```
+
+Para ejecutar los tests:
+
+```bash
+pnpm test
 ```
 
 Instalar el `.vsix` generado desde VS Code:

@@ -2,3 +2,7 @@ node_modules/
 out/
 *.vsix
 .DS_Store
+
+# Este proyecto usa pnpm; no versionar lockfiles de otros gestores
+package-lock.json
+yarn.lock
