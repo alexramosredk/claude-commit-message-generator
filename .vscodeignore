@@ -11,3 +11,7 @@ vsc-extension-quickstart.md
 **/*.ts
 node_modules/**
 out/test/**
+pnpm-lock.yaml
+pnpm-workspace.yaml
+package-lock.json
+yarn.lock
