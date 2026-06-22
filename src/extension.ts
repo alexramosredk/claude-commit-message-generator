@@ -32,11 +32,11 @@ async function generateCommitMessage(): Promise<void> {
         },
         async () => {
             try {
-                const diff = getStagedDiff();
+                const { diff, repository } = getStagedDiffAndRepo();
                 const prompt = COMMIT_PROMPT.replace('{DIFF_CONTENT}', diff);
                 const message = await callClaude(prompt);
                 const clean = cleanMessage(message);
-                setCommitMessage(clean);
+                setCommitMessage(clean, repository);
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
                 vscode.window.showErrorMessage(`Claude Commit Generator: ${msg}`);
@@ -45,20 +45,44 @@ async function generateCommitMessage(): Promise<void> {
     );
 }
 
-function getStagedDiff(): string {
+function getStagedDiffAndRepo(): { diff: string; repository?: any } {
+    const gitExtension = vscode.extensions.getExtension('vscode.git');
+
+    // Iterate all known repos to find the one with staged changes
+    if (gitExtension?.isActive) {
+        const git = gitExtension.exports.getAPI(1);
+        if (git && git.repositories.length > 0) {
+            for (const repo of git.repositories) {
+                const repoPath = repo.rootUri.fsPath;
+                try {
+                    const diff = execSync('git diff --staged', {
+                        cwd: repoPath,
+                        encoding: 'utf8',
+                        maxBuffer: 1024 * 1024 * 10
+                    });
+                    if (diff && diff.trim().length > 0) {
+                        return { diff, repository: repo };
+                    }
+                } catch {
+                    // Repo doesn't have staged changes or isn't a git repo
+                }
+            }
+            throw new Error('No hay archivos en staging en ningún repositorio. Por favor usa \'git add\' primero.');
+        }
+    }
+
+    // Fallback: use first workspace folder
     const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
     if (!workspaceFolder) {
         throw new Error('No hay ninguna carpeta de trabajo abierta.');
     }
-
     const cwd = workspaceFolder.uri.fsPath;
-
     try {
         const diff = execSync('git diff --staged', { cwd, encoding: 'utf8', maxBuffer: 1024 * 1024 * 10 });
         if (!diff || diff.trim().length === 0) {
             throw new Error('No hay archivos en staging. Por favor usa \'git add\' primero.');
         }
-        return diff;
+        return { diff };
     } catch (err) {
         if (err instanceof Error && err.message.includes('staging')) {
             throw err;
@@ -149,8 +173,14 @@ function cleanMessage(raw: string): string {
     return cleaned.trim();
 }
 
-function setCommitMessage(message: string): void {
-    // Try git SCM input box
+function setCommitMessage(message: string, repository?: any): void {
+    // Use the repository that has staged changes if we already found it
+    if (repository) {
+        repository.inputBox.value = message;
+        return;
+    }
+
+    // Fallback: use first repository
     const gitExtension = vscode.extensions.getExtension('vscode.git');
     if (gitExtension?.isActive) {
         const git = gitExtension.exports.getAPI(1);
@@ -160,7 +190,7 @@ function setCommitMessage(message: string): void {
         }
     }
 
-    // Fallback: use the generic SCM input box
+    // Last resort: generic SCM input box
     if (vscode.scm.inputBox) {
         vscode.scm.inputBox.value = message;
     }
