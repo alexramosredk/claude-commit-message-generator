@@ -27,10 +27,11 @@
       }
     ],
     "menus": {
-      "scm/inputBox": [
+      "scm/title": [
         {
           "command": "claude-commit.generate",
-          "when": "scmProvider == git"
+          "when": "scmProvider == git",
+          "group": "navigation"
         }
       ]
     }
