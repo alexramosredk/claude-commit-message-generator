@@ -49,8 +49,19 @@ La extensión intenta conectarse primero a la API de la extensión Claude Code. 
 
 Para reducir el riesgo de fuga de secretos, antes del envío la extensión:
 
-- **Redacta** las líneas que coincidan con `claudeCommit.secretFilters.patterns` (claves de API, contraseñas, tokens, bloques de clave privada, etc.).
+- **Redacta** las líneas que coincidan con `claudeCommit.secretFilters.patterns` (claves de API, contraseñas, tokens, bloques de clave privada, JWT, etc.).
 - **Omite** por completo los archivos que coincidan con `claudeCommit.secretFilters.filePatterns` (`.env`, `*.pem`, `id_rsa`, `credentials`…).
+- **Omite los archivos binarios**, que no aportan texto útil y solo consumen contexto.
 - Trata el diff como **datos delimitados** dentro del prompt, indicando al modelo que ignore cualquier instrucción incrustada en el contenido (mitigación de *prompt injection*).
 
 Si se redacta algo, la extensión lo avisa. Puedes ajustar o ampliar los patrones, o desactivar el filtrado con `claudeCommit.secretFilters.enabled = false`.
+
+### Afinado de patrones y precisión
+
+Para no degradar la calidad del mensaje por **sobre-redacción**, los patrones genéricos por defecto (`password`, `secret`, `token`, `api_key`…) solo coinciden en **contexto de asignación** (`clave: valor` / `clave=valor`). Así se redacta `apiKey: "…"` pero no la prosa, los comentarios ni los refactors que solo *mencionan* la palabra. Los secretos de alta señal (claves AWS `AKIA…`, bloques `-----BEGIN … PRIVATE KEY-----`, *bearer tokens* y JWT) se detectan sin contexto.
+
+Si necesitas más cobertura, añade tus propios patrones en los ajustes. Cada patrón se **valida antes de aplicarse**: las expresiones inválidas o con riesgo de *backtracking* catastrófico (ReDoS) se **descartan** y se reportan con detalle en el panel **Output → "Claude Commit Generator"** (también se muestra un aviso). Además, la longitud de cada línea evaluada está acotada como defensa adicional.
+
+### Cancelación
+
+La generación muestra un indicador de progreso **cancelable**: si Claude tarda, puedes pulsar el botón de cancelar y la operación se detiene (matando el proceso del CLI si está en curso) sin insertar ningún mensaje.

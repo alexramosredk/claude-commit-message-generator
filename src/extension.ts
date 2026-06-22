@@ -1,6 +1,13 @@
 import * as vscode from 'vscode';
 import { execFile, execFileSync } from 'child_process';
 import { randomUUID } from 'crypto';
+import {
+    DEFAULT_CONTENT_PATTERNS,
+    DEFAULT_FILE_PATTERNS,
+    compilePatterns,
+    filterDiff,
+    PatternDiagnostic
+} from './sanitize';
 
 const COMMIT_INSTRUCTIONS = `Analyze the git diff and generate a concise, professional commit message following
 the Conventional Commits specification (https://www.conventionalcommits.org/).
@@ -12,6 +19,8 @@ Rules:
 - Be specific and descriptive about WHAT changed and WHY
 - Write in imperative mood ("add feature" not "added feature")
 - Do not include any explanation outside the commit message itself`;
+
+let output: vscode.OutputChannel;
 
 /**
  * Builds the prompt sent to Claude.
@@ -40,6 +49,9 @@ ${close}`;
 }
 
 export function activate(context: vscode.ExtensionContext) {
+    output = vscode.window.createOutputChannel('Claude Commit Generator');
+    context.subscriptions.push(output);
+
     const disposable = vscode.commands.registerCommand('claude-commit.generate', async () => {
         await generateCommitMessage();
     });
@@ -52,9 +64,9 @@ async function generateCommitMessage(): Promise<void> {
         {
             location: vscode.ProgressLocation.SourceControl,
             title: 'Generando mensaje de commit con Claude...',
-            cancellable: false
+            cancellable: true
         },
-        async () => {
+        async (_progress, token) => {
             try {
                 const { diff, repository } = getStagedDiffAndRepo();
                 const { sanitized, redactions } = sanitizeDiff(diff);
@@ -66,10 +78,14 @@ async function generateCommitMessage(): Promise<void> {
                 }
 
                 const prompt = buildPrompt(sanitized);
-                const message = await callClaude(prompt);
+                const message = await callClaude(prompt, token);
                 const clean = cleanMessage(message);
                 setCommitMessage(clean, repository);
             } catch (err) {
+                // User-initiated cancellation: stop silently, no error toast.
+                if (err instanceof vscode.CancellationError) {
+                    return;
+                }
                 const msg = err instanceof Error ? err.message : String(err);
                 vscode.window.showErrorMessage(`Claude Commit Generator: ${msg}`);
             }
@@ -135,133 +151,59 @@ function runGitDiff(cwd: string): string {
 // Sensitive-content filtering
 // ---------------------------------------------------------------------------
 
-const DEFAULT_CONTENT_PATTERNS = [
-    'api[_-]?key',
-    'secret',
-    'password',
-    'passwd',
-    'access[_-]?token',
-    'auth[_-]?token',
-    'client[_-]?secret',
-    'private[_-]?key',
-    'bearer\\s+[A-Za-z0-9._-]+',
-    'AKIA[0-9A-Z]{16}',
-    '-----BEGIN [A-Z ]*PRIVATE KEY-----'
-];
-
-const DEFAULT_FILE_PATTERNS = [
-    '\\.env($|\\.)',
-    '\\.pem$',
-    '\\.key$',
-    '\\.p12$',
-    '\\.pfx$',
-    '\\.keystore$',
-    'id_rsa',
-    'id_dsa',
-    'id_ecdsa',
-    'id_ed25519',
-    '\\.pgpass',
-    'credentials'
-];
-
-function compilePatterns(patterns: string[]): RegExp[] {
-    const compiled: RegExp[] = [];
-    for (const p of patterns) {
-        try {
-            compiled.push(new RegExp(p, 'i'));
-        } catch {
-            // Skip invalid user-provided patterns instead of breaking the whole flow.
-            vscode.window.showWarningMessage(
-                `Claude Commit Generator: patrón de filtro inválido y omitido: "${p}"`
-            );
-        }
-    }
-    return compiled;
-}
-
 /**
- * Redacts sensitive content from a staged diff before it leaves the machine.
- *
- * - File sections whose path matches `filePatterns` are dropped entirely
- *   (only a placeholder header is kept).
- * - Individual added/removed/context lines that match `contentPatterns`
- *   are replaced with a redaction marker.
- *
- * Filtering is configurable via the `claudeCommit.secretFilters.*` settings and
- * can be disabled with `claudeCommit.secretFilters.enabled = false`.
+ * Reads the secret-filter configuration, validates the user-supplied patterns
+ * (reporting invalid/unsafe ones to the Output channel), and applies them.
  */
 function sanitizeDiff(diff: string): { sanitized: string; redactions: number } {
     const config = vscode.workspace.getConfiguration('claudeCommit');
-    const enabled = config.get<boolean>('secretFilters.enabled', true);
-    if (!enabled) {
+    if (!config.get<boolean>('secretFilters.enabled', true)) {
         return { sanitized: diff, redactions: 0 };
     }
 
-    const contentPatterns = compilePatterns(
-        config.get<string[]>('secretFilters.patterns', DEFAULT_CONTENT_PATTERNS)
-    );
-    const filePatterns = compilePatterns(
-        config.get<string[]>('secretFilters.filePatterns', DEFAULT_FILE_PATTERNS)
-    );
+    const contentRaw = config.get<string[]>('secretFilters.patterns', DEFAULT_CONTENT_PATTERNS);
+    const fileRaw = config.get<string[]>('secretFilters.filePatterns', DEFAULT_FILE_PATTERNS);
 
-    let redactions = 0;
+    const content = compilePatterns(contentRaw);
+    const file = compilePatterns(fileRaw);
 
-    // Split into per-file blocks, keeping the "diff --git" header with each block.
-    const blocks = diff.split(/(?=^diff --git )/m);
-    const out: string[] = [];
+    logDiagnostics('claudeCommit.secretFilters.patterns', content.diagnostics);
+    logDiagnostics('claudeCommit.secretFilters.filePatterns', file.diagnostics);
+    notifyDiagnostics([...content.diagnostics, ...file.diagnostics]);
 
-    for (const block of blocks) {
-        if (!block.startsWith('diff --git')) {
-            // Any preamble before the first file header: pass through untouched.
-            out.push(block);
-            continue;
-        }
+    return filterDiff(diff, content.compiled, file.compiled);
+}
 
-        const header = block.split('\n', 1)[0];
-        const pathMatch = header.match(/^diff --git a\/(.+?) b\/(.+)$/);
-        const filePath = pathMatch ? pathMatch[2] : '';
-
-        if (filePath && filePatterns.some(re => re.test(filePath))) {
-            // Drop the file contents entirely; keep a minimal, informative header.
-            out.push(`${header}\n[contenido omitido por claudeCommit.secretFilters: ${filePath}]\n`);
-            redactions++;
-            continue;
-        }
-
-        if (contentPatterns.length === 0) {
-            out.push(block);
-            continue;
-        }
-
-        const lines = block.split('\n');
-        const redactedLines = lines.map(line => {
-            // Only inspect diff content lines (added/removed/context), never metadata.
-            const prefix = line.charAt(0);
-            if (prefix !== '+' && prefix !== '-' && prefix !== ' ') {
-                return line;
-            }
-            // Skip the "--- a/..." / "+++ b/..." file headers so a sensitive-looking
-            // filename doesn't get its header line redacted and garble the diff.
-            if (line.startsWith('+++ ') || line.startsWith('--- ')) {
-                return line;
-            }
-            if (contentPatterns.some(re => re.test(line))) {
-                redactions++;
-                return `${prefix} [REDACTED por claudeCommit.secretFilters]`;
-            }
-            return line;
-        });
-        out.push(redactedLines.join('\n'));
+function logDiagnostics(setting: string, diagnostics: PatternDiagnostic[]): void {
+    for (const d of diagnostics) {
+        const stamp = new Date().toISOString();
+        output.appendLine(
+            `[${stamp}] [${d.level.toUpperCase()}] ${setting}: patrón ${JSON.stringify(d.pattern)} — ${d.message}`
+        );
     }
+}
 
-    return { sanitized: out.join(''), redactions };
+function notifyDiagnostics(diagnostics: PatternDiagnostic[]): void {
+    if (diagnostics.length === 0) {
+        return;
+    }
+    vscode.window
+        .showWarningMessage(
+            'Claude Commit Generator: hay patrones de filtro inválidos u omitidos por seguridad. Revisa el detalle en el panel Output.',
+            'Ver Output'
+        )
+        .then(selection => {
+            if (selection === 'Ver Output') {
+                output.show(true);
+            }
+        });
 }
 
 // ---------------------------------------------------------------------------
 // Claude invocation
 // ---------------------------------------------------------------------------
 
-async function callClaude(prompt: string): Promise<string> {
+async function callClaude(prompt: string, token?: vscode.CancellationToken): Promise<string> {
     // Try Claude Code extension API first
     const claudeExt = vscode.extensions.getExtension('anthropic.claude-code')
                    || vscode.extensions.getExtension('Anthropic.claude-code');
@@ -273,21 +215,50 @@ async function callClaude(prompt: string): Promise<string> {
             }
             const api = claudeExt.exports;
             if (api && typeof api.generateText === 'function') {
-                return await api.generateText(prompt);
+                const result = await raceCancellation(Promise.resolve(api.generateText(prompt)), token);
+                // Defensive: do not trust the shape of a third-party extension's response.
+                if (typeof result !== 'string') {
+                    throw new Error('La API de Claude Code devolvió una respuesta inesperada.');
+                }
+                return result;
             }
-        } catch {
-            // Fall through to CLI
+        } catch (err) {
+            // Honor cancellation; otherwise fall through to the CLI.
+            if (err instanceof vscode.CancellationError) {
+                throw err;
+            }
         }
     }
 
     // Fallback: use claude CLI
-    return callClaudeCLI(prompt);
+    return callClaudeCLI(prompt, token);
 }
 
-function callClaudeCLI(prompt: string): Promise<string> {
+/** Rejects with a CancellationError if the token fires before the promise settles. */
+function raceCancellation<T>(promise: Promise<T>, token?: vscode.CancellationToken): Promise<T> {
+    if (!token) {
+        return promise;
+    }
+    return new Promise<T>((resolve, reject) => {
+        if (token.isCancellationRequested) {
+            reject(new vscode.CancellationError());
+            return;
+        }
+        const sub = token.onCancellationRequested(() => reject(new vscode.CancellationError()));
+        promise.then(
+            value => { sub.dispose(); resolve(value); },
+            error => { sub.dispose(); reject(error); }
+        );
+    });
+}
+
+function callClaudeCLI(prompt: string, token?: vscode.CancellationToken): Promise<string> {
     return new Promise((resolve, reject) => {
         const config = vscode.workspace.getConfiguration('claudeCommit');
         const claudePath = (config.get<string>('claudePath', 'claude') || 'claude').trim() || 'claude';
+
+        let cancelled = false;
+        let sub: vscode.Disposable | undefined;
 
         // Execute without a shell and stream the prompt over stdin: no shell
         // interpretation, no temp file written to disk, no argument escaping issues.
@@ -296,6 +267,10 @@ function callClaudeCLI(prompt: string): Promise<string> {
             ['--print'],
             { maxBuffer: 1024 * 1024 * 5, timeout: 60000 },
             (error, stdout, stderr) => {
+                sub?.dispose();
+                if (cancelled) {
+                    return; // already rejected via cancellation
+                }
                 if (error) {
                     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
                         reject(new Error(
@@ -311,6 +286,12 @@ function callClaudeCLI(prompt: string): Promise<string> {
                 resolve(stdout);
             }
         );
+
+        sub = token?.onCancellationRequested(() => {
+            cancelled = true;
+            child.kill();
+            reject(new vscode.CancellationError());
+        });
 
         // If the process failed to spawn (e.g. ENOENT), writing to stdin emits an
         // error; swallow it here since the execFile callback already reports the cause.

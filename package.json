@@ -14,9 +14,6 @@
   "categories": [
     "Other"
   ],
-  "activationEvents": [
-    "onCommand:claude-commit.generate"
-  ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
@@ -55,19 +52,13 @@
             "type": "string"
           },
           "default": [
-            "api[_-]?key",
-            "secret",
-            "password",
-            "passwd",
-            "access[_-]?token",
-            "auth[_-]?token",
-            "client[_-]?secret",
-            "private[_-]?key",
-            "bearer\\s+[A-Za-z0-9._-]+",
+            "(api[_-]?key|secret|passwd|password|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|token)[\"']?\\s*[:=]\\s*\\S",
+            "bearer\\s+[A-Za-z0-9._-]{8,}",
             "AKIA[0-9A-Z]{16}",
-            "-----BEGIN [A-Z ]*PRIVATE KEY-----"
+            "-----BEGIN [A-Z ]*PRIVATE KEY-----",
+            "eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}"
           ],
-          "markdownDescription": "Expresiones regulares (sin distinción de mayúsculas) que identifican contenido sensible. Cada línea añadida, eliminada o de contexto del diff que coincida se sustituye por un marcador `[REDACTED]` antes del envío."
+          "markdownDescription": "Expresiones regulares (sin distinción de mayúsculas) que identifican contenido sensible. Cada línea del diff que coincida se sustituye por `[REDACTED]` antes del envío.\n\nLas credenciales genéricas solo coinciden en contexto de asignación (`clave: valor` / `clave=valor`) para no redactar prosa, comentarios o refactors que solo mencionan la palabra. Patrones inválidos o con riesgo de *backtracking* catastrófico (ReDoS) se descartan y se reportan en el panel Output."
         },
         "claudeCommit.secretFilters.filePatterns": {
           "type": "array",
@@ -96,6 +87,7 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
+    "test": "tsc -p ./ && node --test \"out/test/**/*.test.js\"",
     "package": "vsce package"
   },
   "devDependencies": {
