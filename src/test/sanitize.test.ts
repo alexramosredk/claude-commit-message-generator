@@ -5,6 +5,7 @@ import {
     DEFAULT_FILE_PATTERNS,
     compilePatterns,
     filterDiff,
+    summarizeDiff,
     looksCatastrophic
 } from '../sanitize';
 
@@ -206,4 +207,85 @@ test('filterDiff with no content patterns leaves text lines untouched', () => {
     const { sanitized, redactions } = filterDiff(diff, [], defaultFile());
     assert.equal(redactions, 0);
     assert.match(sanitized, /const password = "abc";/);
+});
+
+// ---------------------------------------------------------------------------
+// summarizeDiff — derived purely from the sanitized diff
+// ---------------------------------------------------------------------------
+
+test('summarizeDiff lists each file with added/removed counts', () => {
+    const diff = `diff --git a/src/app.ts b/src/app.ts
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -1,2 +1,3 @@
+ const x = 1;
+-const y = 2;
++const y = 3;
++const z = 4;
+`;
+    const summary = summarizeDiff(diff);
+    assert.equal(summary, 'src/app.ts | +2 -1');
+});
+
+test('summarizeDiff does not count the +++/--- file header lines', () => {
+    const diff = `diff --git a/a.ts b/a.ts
+--- a/a.ts
++++ b/a.ts
+@@ -0,0 +1 @@
++only one added line
+`;
+    // Despite the +++/--- headers, only the single real addition is counted.
+    assert.equal(summarizeDiff(diff), 'a.ts | +1 -0');
+});
+
+// SECURITY: a file the sanitizer dropped must appear without any line counts,
+// so the summary can never leak more than the sanitized diff already reveals.
+test('summarizeDiff reports a secret-filtered file as omitido, without counts', () => {
+    const raw = `diff --git a/.env b/.env
+new file mode 100644
+--- /dev/null
++++ b/.env
+@@ -0,0 +1,2 @@
++DB_PASSWORD=hunter2
++STRIPE_KEY=sk_live_abc
+`;
+    // Summarize the SANITIZED diff, mirroring the extension's data flow.
+    const { sanitized } = filterDiff(raw, defaultContent(), defaultFile());
+    const summary = summarizeDiff(sanitized);
+
+    assert.equal(summary, '.env | (omitido)');
+    // The summary must not leak the secret values nor their change magnitude.
+    assert.doesNotMatch(summary, /hunter2|sk_live_abc/);
+    assert.doesNotMatch(summary, /\+2|\+1/);
+});
+
+test('summarizeDiff reports a binary-omitted file as omitido', () => {
+    const raw = `diff --git a/logo.png b/logo.png
+index 111..222 100644
+Binary files a/logo.png and b/logo.png differ
+`;
+    const { sanitized } = filterDiff(raw, defaultContent(), defaultFile());
+    assert.equal(summarizeDiff(sanitized), 'logo.png | (omitido)');
+});
+
+test('summarizeDiff summarizes a multi-file diff line by line', () => {
+    const raw = `diff --git a/keep.ts b/keep.ts
+--- a/keep.ts
++++ b/keep.ts
+@@ -1 +1,2 @@
+ a
++b
+diff --git a/.env b/.env
+--- a/.env
++++ b/.env
+@@ -1 +1 @@
+-OLD=1
++SECRET=2
+`;
+    const { sanitized } = filterDiff(raw, defaultContent(), defaultFile());
+    assert.equal(summarizeDiff(sanitized), 'keep.ts | +1 -0\n.env | (omitido)');
+});
+
+test('summarizeDiff returns empty string for empty input', () => {
+    assert.equal(summarizeDiff(''), '');
 });

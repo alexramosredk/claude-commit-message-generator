@@ -41,6 +41,18 @@
           "markdownDescription": "Ruta al ejecutable de Claude CLI. Por defecto `claude`, que se resuelve a través del `PATH`. Puedes indicar una ruta absoluta (por ejemplo `/usr/local/bin/claude`) si el binario no está en el `PATH` o quieres fijar uno concreto.",
           "scope": "machine-overridable"
         },
+        "claudeCommit.maxDiffChars": {
+          "type": "number",
+          "default": 12000,
+          "minimum": 1000,
+          "markdownDescription": "Tamaño máximo (en caracteres) del diff que se envía a Claude. Si el diff lo supera, se antepone un resumen `git diff --staged --stat` (lista de ficheros y líneas cambiadas) y el contenido se trunca hasta este límite. Evita que con muchos ficheros la generación se quede colgada o supere el tiempo de espera."
+        },
+        "claudeCommit.timeoutSeconds": {
+          "type": "number",
+          "default": 120,
+          "minimum": 10,
+          "markdownDescription": "Tiempo máximo de espera (en segundos) para la respuesta de Claude CLI antes de abortar. Súbelo si trabajas con diffs grandes."
+        },
         "claudeCommit.secretFilters.enabled": {
           "type": "boolean",
           "default": true,

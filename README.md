@@ -37,8 +37,9 @@ Install the generated `.vsix` from VS Code:
 
 1. Runs `git diff --staged` to get the staged changes
 2. Filters sensitive content out of the diff (see below)
-3. Sends the diff to Claude with a prompt tuned for Conventional Commits
-4. Inserts the generated message into the Source Control commit box
+3. Condenses the diff if it exceeds the size limit (see [Large diffs](#large-diffs))
+4. Sends the diff to Claude with a prompt tuned for Conventional Commits
+5. Inserts the generated message into the Source Control commit box
 
 The extension first tries to connect to the Claude Code extension API. If it isn't available, it falls back to the `claude` CLI.
 
@@ -47,6 +48,8 @@ The extension first tries to connect to the Claude Code extension API. If it isn
 | Setting | Default | Description |
 | --- | --- | --- |
 | `claudeCommit.claudePath` | `claude` | Path to the Claude CLI executable. Resolved via `PATH` by default; an absolute path is also accepted. |
+| `claudeCommit.maxDiffChars` | `12000` | Maximum diff size (in characters) sent to Claude. Larger diffs are condensed (see [Large diffs](#large-diffs)). |
+| `claudeCommit.timeoutSeconds` | `120` | Maximum time to wait for the Claude CLI response before aborting. |
 | `claudeCommit.secretFilters.enabled` | `true` | Redacts sensitive content from the diff before sending it to Claude. |
 | `claudeCommit.secretFilters.patterns` | _(see settings)_ | Case-insensitive regular expressions that identify sensitive content. Each matching diff line is replaced with `[REDACTED]`. |
 | `claudeCommit.secretFilters.filePatterns` | _(see settings)_ | Regular expressions matched against file paths. Files whose path matches are omitted from the diff entirely. |
@@ -69,6 +72,14 @@ If anything is redacted, the extension notifies you. You can tune or extend the 
 To avoid degrading message quality through **over-redaction**, the generic default patterns (`password`, `secret`, `token`, `api_key`…) only match in an **assignment context** (`key: value` / `key=value`). This redacts `apiKey: "…"` but not prose, comments, or refactors that merely *mention* the word. High-signal secrets (AWS keys `AKIA…`, `-----BEGIN … PRIVATE KEY-----` blocks, bearer tokens, and JWTs) are detected without context.
 
 If you need broader coverage, add your own patterns in the settings. Each pattern is **validated before being applied**: invalid expressions, or ones prone to catastrophic backtracking (ReDoS), are **discarded** and reported in detail in the **Output → "Claude Commit Generator"** panel (a warning is also shown). In addition, the length of each evaluated line is capped as an extra safeguard.
+
+### Large diffs
+
+A diff that touches many files can be megabytes of text. Sending all of it makes Claude slow to respond and can blow past the CLI timeout, so generation appears to hang. To keep the payload bounded:
+
+- When the (already sanitized) diff exceeds `claudeCommit.maxDiffChars`, the extension prepends a per-file summary (`file | +added -removed`) and then includes the diff **truncated** to the limit, with an explicit truncation notice. The model still sees the full list of affected files even when the content doesn't fit.
+- The summary is derived **from the sanitized diff**, never from a fresh `git` invocation, so it cannot reintroduce files or metadata that the secret filter stripped — a file omitted by `filePatterns` shows as `file | (omitido)` with no line counts.
+- If you work with consistently large changesets and want full diffs, raise `claudeCommit.maxDiffChars` (and `claudeCommit.timeoutSeconds` accordingly).
 
 ### Cancellation
 

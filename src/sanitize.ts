@@ -101,6 +101,47 @@ export function compilePatterns(patterns: string[]): CompileResult {
     return { compiled, diagnostics };
 }
 
+/**
+ * Builds a compact `--stat`-like summary FROM AN ALREADY-SANITIZED diff.
+ *
+ * Security: this never reads from git again. It derives the file list and change
+ * counts purely from the sanitized text, so files whose content was dropped by
+ * `filterDiff` (secret/binary omissions) show as "omitido" with no line counts —
+ * the summary can never leak more than the sanitized diff itself already reveals.
+ */
+export function summarizeDiff(sanitizedDiff: string): string {
+    const blocks = sanitizedDiff.split(/(?=^diff --git )/m);
+    const rows: string[] = [];
+
+    for (const block of blocks) {
+        if (!block.startsWith('diff --git')) {
+            continue;
+        }
+        const header = block.split('\n', 1)[0];
+        const pathMatch = header.match(/^diff --git a\/(.+?) b\/(.+)$/);
+        const filePath = pathMatch ? pathMatch[2] : '?';
+
+        // Content was stripped by the sanitizer: report it without counts.
+        if (/^\[(contenido omitido|archivo binario omitido)/m.test(block)) {
+            rows.push(`${filePath} | (omitido)`);
+            continue;
+        }
+
+        let added = 0;
+        let removed = 0;
+        for (const line of block.split('\n')) {
+            if (line.startsWith('+') && !line.startsWith('+++')) {
+                added++;
+            } else if (line.startsWith('-') && !line.startsWith('---')) {
+                removed++;
+            }
+        }
+        rows.push(`${filePath} | +${added} -${removed}`);
+    }
+
+    return rows.join('\n');
+}
+
 /** True if a per-file diff block represents a binary file. */
 function isBinaryBlock(block: string): boolean {
     return /^Binary files .* differ$/m.test(block) || /^GIT binary patch$/m.test(block);

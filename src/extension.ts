@@ -6,6 +6,7 @@ import {
     DEFAULT_FILE_PATTERNS,
     compilePatterns,
     filterDiff,
+    summarizeDiff,
     PatternDiagnostic
 } from './sanitize';
 
@@ -77,7 +78,11 @@ async function generateCommitMessage(): Promise<void> {
                     );
                 }
 
-                const prompt = buildPrompt(sanitized);
+                const config = vscode.workspace.getConfiguration('claudeCommit');
+                const maxDiffChars = config.get<number>('maxDiffChars', 12000);
+                const condensed = condenseDiff(sanitized, maxDiffChars);
+
+                const prompt = buildPrompt(condensed);
                 const message = await callClaude(prompt, token);
                 const clean = cleanMessage(message);
                 setCommitMessage(clean, repository);
@@ -145,6 +150,34 @@ function runGitDiff(cwd: string): string {
         encoding: 'utf8',
         maxBuffer: 1024 * 1024 * 10
     });
+}
+
+/**
+ * Keeps the payload sent to Claude bounded. A diff that touches many files can be
+ * megabytes of text, which makes the model slow to respond (or blow past the CLI
+ * timeout, appearing "stuck"). When the sanitized diff exceeds `maxChars`, we prepend
+ * a per-file summary so the model still sees the full file list, then append the diff
+ * truncated to the budget with an explicit truncation notice.
+ *
+ * Security: the summary is derived from the *sanitized* diff (`summarizeDiff`), never
+ * from a fresh git invocation, so it cannot reintroduce content or metadata that the
+ * secret filter deliberately stripped.
+ */
+function condenseDiff(diff: string, maxChars: number): string {
+    if (diff.length <= maxChars) {
+        return diff;
+    }
+
+    const stat = summarizeDiff(diff).trim();
+    const header = stat
+        ? `Resumen de los ficheros cambiados (fichero | +añadidas -eliminadas):\n${stat}\n\n` +
+          `El diff completo es demasiado grande y se ha truncado. A continuación se incluye ` +
+          `solo una parte; usa el resumen anterior para conocer todos los ficheros afectados.\n\n`
+        : `El diff completo es demasiado grande y se ha truncado a ${maxChars} caracteres.\n\n`;
+
+    const budget = Math.max(0, maxChars - header.length);
+    const truncated = diff.slice(0, budget);
+    return `${header}${truncated}\n\n[... diff truncado ...]`;
 }
 
 // ---------------------------------------------------------------------------
@@ -256,6 +289,7 @@ function callClaudeCLI(prompt: string, token?: vscode.CancellationToken): Promis
     return new Promise((resolve, reject) => {
         const config = vscode.workspace.getConfiguration('claudeCommit');
         const claudePath = (config.get<string>('claudePath', 'claude') || 'claude').trim() || 'claude';
+        const timeoutMs = Math.max(10, config.get<number>('timeoutSeconds', 120)) * 1000;
 
         let cancelled = false;
         let sub: vscode.Disposable | undefined;
@@ -265,7 +299,7 @@ function callClaudeCLI(prompt: string, token?: vscode.CancellationToken): Promis
         const child = execFile(
             claudePath,
             ['--print'],
-            { maxBuffer: 1024 * 1024 * 5, timeout: 60000 },
+            { maxBuffer: 1024 * 1024 * 5, timeout: timeoutMs },
             (error, stdout, stderr) => {
                 sub?.dispose();
                 if (cancelled) {
